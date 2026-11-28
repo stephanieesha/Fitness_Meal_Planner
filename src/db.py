@@ -247,7 +247,7 @@ MIGRATIONS = [
 ]
 
 # Tables whose primary key column is called id, so INSERTs can return the new id on PostgreSQL.
-_TABLES_WITH_ID = {"users", "target_history", "foods", "plan_meals", "activity_log", "day_log"}
+_TABLES_WITH_ID = {"users", "target_history", "foods", "plan_meals", "activity_log", "weight_log", "day_log"}
 _INSERT_RE = re.compile(r"^\s*INSERT\s+INTO\s+(\w+)", re.IGNORECASE)
 
 

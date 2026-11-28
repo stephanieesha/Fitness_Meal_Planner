@@ -154,6 +154,115 @@ def test_a_refused_future_date_cannot_become_the_current_weight(user):
     assert user.get("/api/weight/latest").get_json()["weight_kg"] == 69
 
 
+# ---------- editing ----------
+
+def edit(client, entry_id, weight, logged_date):
+    return client.put(f"/api/weight/{entry_id}", json={"weight_kg": weight, "logged_date": logged_date})
+
+
+def test_editing_needs_a_login():
+    anonymous = app_module.app.test_client()
+
+    response = edit(anonymous, 1, 70, days_from_today(-1))
+
+    assert response.status_code == 302
+    assert "/login" in response.headers["Location"]
+
+
+def test_an_entry_can_be_edited(user):
+    entry = log(user, 71, days_from_today(-3)).get_json()
+
+    response = edit(user, entry["id"], "70.2", days_from_today(-4))
+
+    assert response.status_code == 200
+    assert response.get_json() == {"id": entry["id"], "weight_kg": 70.2, "logged_date": days_from_today(-4)}
+    assert user.get("/api/weight").get_json() == [response.get_json()]
+
+
+def test_the_id_returned_when_logging_is_the_id_the_entry_can_be_edited_with(user):
+    entry = log(user, 71, days_from_today(-3)).get_json()
+
+    assert isinstance(entry["id"], int)
+    assert edit(user, entry["id"], 70, days_from_today(-3)).status_code == 200
+
+
+def test_an_edited_weight_is_kept_to_one_decimal(user):
+    entry = log(user, 71, days_from_today(-3)).get_json()
+
+    assert edit(user, entry["id"], "70.456", days_from_today(-3)).get_json()["weight_kg"] == 70.5
+
+
+def test_tomorrows_date_is_allowed_when_editing_too(user):
+    entry = log(user, 71, days_from_today(-3)).get_json()
+
+    assert edit(user, entry["id"], 71, days_from_today(1)).status_code == 200
+
+
+def test_moving_an_entry_to_the_newest_date_makes_it_the_current_weight(user):
+    older = log(user, 71, days_from_today(-10)).get_json()
+    log(user, 69, days_from_today(-2))
+
+    edit(user, older["id"], 71, days_from_today(-1))
+
+    assert user.get("/api/weight/latest").get_json()["weight_kg"] == 71
+
+
+@pytest.mark.parametrize("body, message", [
+    pytest.param([70], "JSON object", id="list-instead-of-object"),
+    pytest.param({"weight_kg": 70}, "YYYY-MM-DD", id="no-date"),
+    pytest.param({"weight_kg": 70, "logged_date": days_from_today(3)}, "future", id="future-date"),
+    pytest.param({"weight_kg": 19.9, "logged_date": days_from_today(-1)}, "realistic", id="too-light"),
+    pytest.param({"weight_kg": "heavy", "logged_date": days_from_today(-1)}, "must be a number", id="weight-is-text"),
+])
+def test_a_bad_edit_is_refused_with_a_message_and_changes_nothing(user, body, message):
+    entry = log(user, 70, days_from_today(-3)).get_json()
+
+    response = user.put(f"/api/weight/{entry['id']}", json=body)
+
+    assert response.status_code == 400
+    assert message in response.get_json()["error"]
+    assert user.get("/api/weight").get_json() == [entry]
+
+
+def test_an_edit_that_is_not_json_gets_a_json_error_not_an_error_page(user):
+    entry = log(user, 70, days_from_today(-3)).get_json()
+
+    response = user.put(f"/api/weight/{entry['id']}", data="{not json", content_type="application/json")
+
+    assert response.status_code == 400
+    assert "JSON object" in response.get_json()["error"]
+
+
+def test_editing_an_entry_that_does_not_exist_gets_a_404(user):
+    response = edit(user, 9999, 70, days_from_today(-1))
+
+    assert response.status_code == 404
+    assert response.get_json() == {"error": "Weight entry not found"}
+    assert user.get("/api/weight").get_json() == []
+
+
+def test_nobody_else_can_edit_your_entry(user):
+    entry = log(user, 70, days_from_today(-3)).get_json()
+    other = signed_up("other@example.com")
+
+    response = edit(other, entry["id"], 99, days_from_today(-2))
+
+    assert response.status_code == 404
+    assert user.get("/api/weight").get_json() == [entry]
+    assert other.get("/api/weight").get_json() == []
+
+
+def test_moving_an_entry_onto_a_taken_date_is_refused_and_both_entries_stay_as_they_were(user):
+    first = log(user, 70, days_from_today(-3)).get_json()
+    second = log(user, 71, days_from_today(-2)).get_json()
+
+    response = edit(user, second["id"], 69, days_from_today(-3))
+
+    assert response.status_code == 409
+    assert days_from_today(-3) in response.get_json()["error"]
+    assert user.get("/api/weight").get_json() == [first, second]
+
+
 # ---------- removing and privacy ----------
 
 def test_an_entry_can_be_deleted(user):

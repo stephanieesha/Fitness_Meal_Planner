@@ -1,11 +1,15 @@
 """
 Weight tracking: one entry per user per calendar date. Logging the same
-date twice overwrites that day's entry rather than creating a duplicate,
-so correcting a mis-entered weight is just logging it again.
+date twice overwrites that day's entry rather than creating a duplicate.
+An entry can also be edited, to fix its weight or the date it was logged
+on; moving it onto a date that already has an entry is refused rather than
+overwriting that other entry.
 """
 
 import re
 from datetime import date, datetime, timedelta, timezone
+
+from db import IntegrityError
 
 MIN_WEIGHT_KG = 20
 MAX_WEIGHT_KG = 500
@@ -13,6 +17,14 @@ EARLIEST_LOGGED_DATE = date(1900, 1, 1)
 
 
 class InvalidWeightEntry(Exception):
+    pass
+
+
+class WeightEntryNotFound(Exception):
+    pass
+
+
+class WeightDateTaken(Exception):
     pass
 
 
@@ -73,6 +85,38 @@ def save_weight_entry(conn, user_id: int, weight_kg: float, logged_date: str) ->
         )
         conn.commit()
         entry_id = cursor.lastrowid
+
+    return {"id": entry_id, "weight_kg": weight_kg, "logged_date": logged_date}
+
+
+def update_weight_entry(conn, user_id: int, entry_id: int, weight_kg: float, logged_date: str) -> dict:
+    """Change an entry's weight and date. Raises WeightEntryNotFound if it is not this user's entry, and
+    WeightDateTaken if the date already has another entry of theirs."""
+    existing = conn.execute(
+        "SELECT id FROM weight_log WHERE id = ? AND user_id = ?",
+        (entry_id, user_id),
+    ).fetchone()
+    if existing is None:
+        raise WeightEntryNotFound(f"No weight entry with id {entry_id} for this user")
+
+    taken_message = f"You already have a weight logged for {logged_date}. Edit or delete that entry instead."
+    taken = conn.execute(
+        "SELECT id FROM weight_log WHERE user_id = ? AND logged_date = ? AND id != ?",
+        (user_id, logged_date, entry_id),
+    ).fetchone()
+    if taken:
+        raise WeightDateTaken(taken_message)
+
+    try:
+        conn.execute(
+            "UPDATE weight_log SET weight_kg = ?, logged_date = ? WHERE id = ? AND user_id = ?",
+            (weight_kg, logged_date, entry_id, user_id),
+        )
+        conn.commit()
+    except IntegrityError:
+        # Someone saved that date between the check above and the update.
+        conn.rollback()
+        raise WeightDateTaken(taken_message)
 
     return {"id": entry_id, "weight_kg": weight_kg, "logged_date": logged_date}
 

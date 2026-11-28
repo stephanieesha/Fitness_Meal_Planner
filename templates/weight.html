@@ -32,6 +32,8 @@
     table.weight-table td { padding: 8px 10px; border-bottom: 1px solid #E4E0D3; }
     .empty-state { color: #6B7A87; font-size: 13px; text-align: center; padding: 20px 0; }
     .hidden { display: none !important; }
+    .edit-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .edit-row input[type=number] { width: 100px; }
     .del-btn { background: transparent; color: #B3402F; border: none; cursor: pointer; font-size: 12px; padding: 2px 6px; }
         body { background: #F0DEE6; color: #3B3C45; }
     header { background: #FFFFFF; color: #303AD7; border-bottom: 1px solid #F0F1F0; }
@@ -90,6 +92,7 @@
 
     <div class="card">
       <h2>History</h2>
+      <div id="historyError"></div>
       <div id="historyTable"></div>
     </div>
 
@@ -101,6 +104,8 @@
     let currentRange = 'month';
     // False until the server has answered, so an empty history is never announced before it is known.
     let loaded = false;
+    // The entry whose row is open for editing, if any. Only one row is edited at a time.
+    let editingId = null;
 
     const MIN_WEIGHT_KG = 20;
     const MAX_WEIGHT_KG = 500;
@@ -191,6 +196,58 @@
       await loadHistory();
     }
 
+    function showHistoryError(message) {
+      document.getElementById('historyError').innerHTML = message ? `<div class="error-box">${esc(message)}</div>` : '';
+    }
+
+    function startEdit(id) {
+      editingId = id;
+      showHistoryError('');
+      renderHistoryTable();
+    }
+
+    function cancelEdit() {
+      editingId = null;
+      showHistoryError('');
+      renderHistoryTable();
+    }
+
+    async function saveEdit(id) {
+      const weight_kg = document.getElementById(`editWeight-${id}`).value;
+      const logged_date = document.getElementById(`editDate-${id}`).value;
+
+      const problem = checkEntry(weight_kg, logged_date);
+      showHistoryError(problem);
+      if (problem) return;
+
+      let res;
+      let data = {};
+      try {
+        res = await fetch(`/api/weight/${id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ weight_kg, logged_date }),
+        });
+        data = await res.json().catch(() => ({}));
+      } catch (err) {
+        showHistoryError('Could not reach the server. Try again.');
+        return;
+      }
+
+      if (!res.ok) {
+        showHistoryError(data.error || 'Could not save this change.');
+        if (res.status === 404) {
+          // The entry is gone (deleted somewhere else), so there is nothing left to edit.
+          editingId = null;
+          await loadHistory();
+        }
+        return;
+      }
+
+      editingId = null;
+      await loadHistory();
+    }
+
     function renderCurrent() {
       const box = document.getElementById('currentWeightBox');
       if (history.length === 0) {
@@ -261,19 +318,42 @@
       });
     }
 
+    function viewRow(e) {
+      return `
+        <tr>
+          <td>${e.logged_date}</td>
+          <td>${e.weight_kg} kg</td>
+          <td>
+            <button class="small secondary" onclick="startEdit(${e.id})">Edit</button>
+            <button class="del-btn" onclick="deleteEntry(${e.id})">Delete</button>
+          </td>
+        </tr>
+      `;
+    }
+
+    function editRow(e) {
+      return `
+        <tr>
+          <td colspan="3">
+            <div class="edit-row">
+              <input type="date" id="editDate-${e.id}" value="${esc(e.logged_date)}" min="${EARLIEST_DATE}" max="${todayStr()}" />
+              <input type="number" id="editWeight-${e.id}" value="${esc(e.weight_kg)}" step="0.1" min="${MIN_WEIGHT_KG}" max="${MAX_WEIGHT_KG}" />
+              <span>kg</span>
+              <button class="small" onclick="saveEdit(${e.id})">Save</button>
+              <button class="small secondary" onclick="cancelEdit()">Cancel</button>
+            </div>
+          </td>
+        </tr>
+      `;
+    }
+
     function renderHistoryTable() {
       const container = document.getElementById('historyTable');
       if (history.length === 0) {
         container.innerHTML = '<div class="empty-state">Your entries will be listed here, newest first, once you save your first weight.</div>';
         return;
       }
-      const rows = newestFirst(history).map((e) => `
-        <tr>
-          <td>${e.logged_date}</td>
-          <td>${e.weight_kg} kg</td>
-          <td><button class="del-btn" onclick="deleteEntry(${e.id})">Delete</button></td>
-        </tr>
-      `).join('');
+      const rows = newestFirst(history).map((e) => (e.id === editingId ? editRow(e) : viewRow(e))).join('');
       container.innerHTML = `
         <table class="weight-table">
           <thead><tr><th>Date</th><th>Weight</th><th></th></tr></thead>

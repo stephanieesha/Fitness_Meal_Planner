@@ -5,6 +5,8 @@ entries are accepted.
 Runs on SQLite by default, or on PostgreSQL when DATABASE_URL is set.
 """
 
+import os
+import sqlite3
 import sys
 import tempfile
 from datetime import date
@@ -17,8 +19,8 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 from db import get_connection, init_db
 from auth import create_user
 from weight_storage import (
-    save_weight_entry, get_weight_history, get_latest_weight, delete_weight_entry,
-    validate_weight_entry, InvalidWeightEntry,
+    save_weight_entry, get_weight_history, get_latest_weight, delete_weight_entry, update_weight_entry,
+    validate_weight_entry, InvalidWeightEntry, WeightEntryNotFound, WeightDateTaken,
 )
 
 TODAY = date(2026, 11, 26)
@@ -113,6 +115,133 @@ def test_someone_else_cannot_delete_your_entry(conn, user_id):
 
     delete_weight_entry(conn, other_id, entry["id"])
 
+    assert get_weight_history(conn, user_id) == [entry]
+
+
+# ---------- editing an entry ----------
+
+def test_editing_changes_the_weight_and_keeps_the_id_and_the_date(conn, user_id):
+    entry = save_weight_entry(conn, user_id, 71.0, "2026-11-20")
+
+    edited = update_weight_entry(conn, user_id, entry["id"], 70.2, "2026-11-20")
+
+    assert edited == {"id": entry["id"], "weight_kg": 70.2, "logged_date": "2026-11-20"}
+    assert get_weight_history(conn, user_id) == [edited]
+
+
+def test_editing_can_move_an_entry_to_another_date_and_the_history_follows(conn, user_id):
+    early = save_weight_entry(conn, user_id, 71.0, "2026-11-01")
+    later = save_weight_entry(conn, user_id, 70.0, "2026-11-10")
+
+    moved = update_weight_entry(conn, user_id, early["id"], 71.0, "2026-11-20")
+
+    assert [e["logged_date"] for e in get_weight_history(conn, user_id)] == ["2026-11-10", "2026-11-20"]
+    assert get_latest_weight(conn, user_id) == moved
+    assert get_weight_history(conn, user_id)[0] == later
+
+
+def test_editing_leaves_the_other_entries_alone(conn, user_id):
+    keep = save_weight_entry(conn, user_id, 70.0, "2026-11-20")
+    edit = save_weight_entry(conn, user_id, 71.0, "2026-11-21")
+
+    update_weight_entry(conn, user_id, edit["id"], 69.5, "2026-11-22")
+
+    assert get_weight_history(conn, user_id)[0] == keep
+    assert len(get_weight_history(conn, user_id)) == 2
+
+
+def test_saving_an_entry_with_nothing_changed_is_fine(conn, user_id):
+    entry = save_weight_entry(conn, user_id, 70.0, "2026-11-20")
+
+    assert update_weight_entry(conn, user_id, entry["id"], 70.0, "2026-11-20") == entry
+
+
+def test_editing_an_entry_that_does_not_exist_is_refused(conn, user_id):
+    with pytest.raises(WeightEntryNotFound):
+        update_weight_entry(conn, user_id, 9999, 70.0, "2026-11-20")
+
+    assert get_weight_history(conn, user_id) == []
+
+
+def test_someone_else_cannot_edit_your_entry(conn, user_id):
+    other_id = create_user(conn, "other@example.com", "password123")["id"]
+    entry = save_weight_entry(conn, user_id, 70.0, "2026-11-20")
+
+    with pytest.raises(WeightEntryNotFound):
+        update_weight_entry(conn, other_id, entry["id"], 99.0, "2026-11-25")
+
+    assert get_weight_history(conn, user_id) == [entry]
+    assert get_weight_history(conn, other_id) == []
+
+
+def test_an_entry_cannot_be_moved_onto_a_date_that_already_has_one(conn, user_id):
+    first = save_weight_entry(conn, user_id, 70.0, "2026-11-20")
+    second = save_weight_entry(conn, user_id, 71.0, "2026-11-21")
+
+    with pytest.raises(WeightDateTaken) as refused:
+        update_weight_entry(conn, user_id, second["id"], 69.0, "2026-11-20")
+
+    assert "2026-11-20" in str(refused.value)
+    assert get_weight_history(conn, user_id) == [first, second]
+
+
+def test_another_persons_entry_on_that_date_is_no_clash(conn, user_id):
+    other_id = create_user(conn, "other@example.com", "password123")["id"]
+    save_weight_entry(conn, other_id, 90.0, "2026-11-20")
+    mine = save_weight_entry(conn, user_id, 70.0, "2026-11-21")
+
+    moved = update_weight_entry(conn, user_id, mine["id"], 70.0, "2026-11-20")
+
+    assert get_weight_history(conn, user_id) == [moved]
+    assert get_weight_history(conn, other_id)[0]["weight_kg"] == 90.0
+
+
+@pytest.mark.skipif(bool(os.environ.get("DATABASE_URL")), reason="rebuilds the SQLite table without its unique rule")
+def test_the_one_entry_per_date_rule_is_kept_by_the_code_not_only_by_the_database(conn, user_id):
+    # A table made before the unique rule existed would not refuse the clash itself.
+    conn.execute("DROP TABLE weight_log")
+    conn.execute(
+        "CREATE TABLE weight_log (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, "
+        "weight_kg REAL NOT NULL, logged_date TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')))"
+    )
+    first = save_weight_entry(conn, user_id, 70.0, "2026-11-20")
+    second = save_weight_entry(conn, user_id, 71.0, "2026-11-21")
+
+    with pytest.raises(WeightDateTaken):
+        update_weight_entry(conn, user_id, second["id"], 69.0, "2026-11-20")
+
+    assert get_weight_history(conn, user_id) == [first, second]
+
+
+class ClashesOnUpdate:
+    """A connection that behaves like the real one, except that the update runs into the one-entry-per-date rule,
+    as it would if someone saved that date between the check and the update."""
+
+    def __init__(self, real):
+        self.real = real
+        self.rolled_back = False
+
+    def execute(self, sql, params=()):
+        if sql.lstrip().upper().startswith("UPDATE"):
+            raise sqlite3.IntegrityError("UNIQUE constraint failed: weight_log.user_id, weight_log.logged_date")
+        return self.real.execute(sql, params)
+
+    def commit(self):
+        self.real.commit()
+
+    def rollback(self):
+        self.rolled_back = True
+        self.real.rollback()
+
+
+def test_a_clash_only_the_database_notices_is_still_reported_as_a_taken_date(conn, user_id):
+    entry = save_weight_entry(conn, user_id, 70.0, "2026-11-20")
+    clashing = ClashesOnUpdate(conn)
+
+    with pytest.raises(WeightDateTaken):
+        update_weight_entry(clashing, user_id, entry["id"], 70.0, "2026-11-25")
+
+    assert clashing.rolled_back
     assert get_weight_history(conn, user_id) == [entry]
 
 

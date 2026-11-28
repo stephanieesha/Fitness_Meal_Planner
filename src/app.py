@@ -38,8 +38,8 @@ from apple_health_parser import parse_upload
 from activity_storage import save_activity_log, get_activity_log
 from screenshot_parser import extract_active_calories, ScreenshotParseError
 from weight_storage import (
-    save_weight_entry, get_weight_history, get_latest_weight, delete_weight_entry,
-    validate_weight_entry, InvalidWeightEntry,
+    save_weight_entry, get_weight_history, get_latest_weight, delete_weight_entry, update_weight_entry,
+    validate_weight_entry, InvalidWeightEntry, WeightEntryNotFound, WeightDateTaken,
 )
 import re
 
@@ -592,6 +592,26 @@ def log_weight():
     try:
         entry = save_weight_entry(conn, int(current_user.id), weight_kg, logged_date)
         return jsonify(entry), 201
+    finally:
+        conn.close()
+
+
+@app.route("/api/weight/<int:entry_id>", methods=["PUT"])
+@login_required
+def edit_weight(entry_id):
+    try:
+        weight_kg, logged_date = validate_weight_entry(request.get_json(silent=True))
+    except InvalidWeightEntry as e:
+        return jsonify({"error": str(e)}), 400
+
+    conn = get_connection()
+    try:
+        entry = update_weight_entry(conn, int(current_user.id), entry_id, weight_kg, logged_date)
+        return jsonify(entry)
+    except WeightEntryNotFound:
+        return jsonify({"error": "Weight entry not found"}), 404
+    except WeightDateTaken as e:
+        return jsonify({"error": str(e)}), 409
     finally:
         conn.close()
 
