@@ -623,6 +623,8 @@ def remove_weight(entry_id):
     try:
         delete_weight_entry(conn, int(current_user.id), entry_id)
         return jsonify({"deleted": entry_id})
+    except WeightEntryNotFound:
+        return jsonify({"error": "Weight entry not found"}), 404
     finally:
         conn.close()
 

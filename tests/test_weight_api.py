@@ -266,10 +266,49 @@ def test_moving_an_entry_onto_a_taken_date_is_refused_and_both_entries_stay_as_t
 # ---------- removing and privacy ----------
 
 def test_an_entry_can_be_deleted(user):
+    kept = log(user, 69, days_from_today(-4)).get_json()
     entry = log(user, 70, days_from_today(-3)).get_json()
 
+    response = user.delete(f"/api/weight/{entry['id']}")
+
+    assert response.status_code == 200
+    assert response.get_json() == {"deleted": entry["id"]}
+    assert user.get("/api/weight").get_json() == [kept]
+
+
+def test_deleting_an_entry_that_does_not_exist_gets_a_404(user):
+    response = user.delete("/api/weight/999")
+
+    assert response.status_code == 404
+    assert response.get_json() == {"error": "Weight entry not found"}
+
+
+def test_deleting_the_same_entry_twice_gets_a_404_the_second_time(user):
+    entry = log(user, 70, days_from_today(-3)).get_json()
     assert user.delete(f"/api/weight/{entry['id']}").status_code == 200
 
+    second = user.delete(f"/api/weight/{entry['id']}")
+
+    assert second.status_code == 404
+    assert second.get_json() == {"error": "Weight entry not found"}
+
+
+def test_after_deleting_the_newest_entry_the_one_before_it_is_the_current_weight(user):
+    older = log(user, 70, days_from_today(-3)).get_json()
+    newest = log(user, 69, days_from_today(-1)).get_json()
+
+    user.delete(f"/api/weight/{newest['id']}")
+
+    assert user.get("/api/weight/latest").get_json() == older
+
+
+def test_a_deleted_entry_cannot_be_edited(user):
+    entry = log(user, 70, days_from_today(-3)).get_json()
+    user.delete(f"/api/weight/{entry['id']}")
+
+    response = edit(user, entry["id"], 69, days_from_today(-3))
+
+    assert response.status_code == 404
     assert user.get("/api/weight").get_json() == []
 
 
@@ -279,6 +318,7 @@ def test_nobody_else_can_see_or_delete_your_entry(user):
 
     assert other.get("/api/weight").get_json() == []
     assert other.get("/api/weight/latest").get_json() is None
-    other.delete(f"/api/weight/{entry['id']}")
+    response = other.delete(f"/api/weight/{entry['id']}")
 
+    assert response.status_code == 404
     assert user.get("/api/weight").get_json() == [entry]

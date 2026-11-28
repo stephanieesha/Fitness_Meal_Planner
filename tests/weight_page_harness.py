@@ -8,7 +8,8 @@ A step is a piece of JavaScript run inside the page after it has loaded, one aft
 functions and `document.getElementById` in reach. `server.entries` is what the stub server answers a GET with. Any
 other request is recorded in "requests" and answered with the reply given for its method (200 and {} if none): a
 status and a body, or "offline" for a request that cannot reach the server, or "nonJson" for an answer that is not
-JSON. A step can `return` a value, which comes back as "result".
+JSON. Every question the page asks with confirm() is recorded in "dialogs" and answered yes, or no when the page
+is loaded with confirm=False. A step can `return` a value, which comes back as "result".
 """
 
 import json
@@ -51,6 +52,7 @@ class StubChart {
 }
 
 const requests = [];
+const dialogs = [];
 const server = { entries: config.entries };
 function fetchStub(url, options) {
   const method = (options && options.method) || 'GET';
@@ -70,6 +72,7 @@ const sandbox = {
   document: { getElementById: element },
   fetch: fetchStub,
   Chart: StubChart,
+  confirm: (message) => { dialogs.push(message); return config.confirm; },
   server,
 };
 vm.createContext(sandbox);
@@ -100,6 +103,7 @@ const pause = () => new Promise((resolve) => setTimeout(resolve, 20));
     history: element('historyTable').innerHTML,
     hidden: { rangeRow: element('rangeRow').classes.hidden ?? null, chartWrap: element('chartWrap').classes.hidden ?? null },
     requests,
+    dialogs,
     charts: charts.length,
     destroyed,
     chartLabels: charts.length ? charts[charts.length - 1].data.labels : [],
@@ -109,16 +113,17 @@ const pause = () => new Promise((resolve) => setTimeout(resolve, 20));
 """
 
 
-def run_weight_page(entries, steps=(), ids=(), pending=False, replies=None) -> dict:
+def run_weight_page(entries, steps=(), ids=(), pending=False, replies=None, confirm=True) -> dict:
     """Load the page with `entries` as what the server has, run the steps, and report what the page did.
 
     ids are the elements whose value, HTML and classes to report as "elements". pending=True makes the
     server never answer, which is what the page looks like while it is still waiting. replies maps a request
-    method to the reply to give, e.g. {"PUT": {"status": 409, "body": {"error": "..."}}}.
+    method to the reply to give, e.g. {"PUT": {"status": 409, "body": {"error": "..."}}}. confirm is the answer
+    given to every confirm() question the page asks.
     """
     config = {
         "page": str(WEIGHT_PAGE), "entries": entries, "steps": list(steps), "ids": list(ids),
-        "pending": pending, "replies": replies or {},
+        "pending": pending, "replies": replies or {}, "confirm": confirm,
     }
     code = RUNNER.replace("__CONFIG__", json.dumps(config))
     result = subprocess.run(["node", "-e", code], capture_output=True, text=True, timeout=60)

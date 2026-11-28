@@ -113,7 +113,8 @@ def test_someone_else_cannot_delete_your_entry(conn, user_id):
     other_id = create_user(conn, "other@example.com", "password123")["id"]
     entry = save_weight_entry(conn, user_id, 70.0, "2026-11-20")
 
-    delete_weight_entry(conn, other_id, entry["id"])
+    with pytest.raises(WeightEntryNotFound):
+        delete_weight_entry(conn, other_id, entry["id"])
 
     assert get_weight_history(conn, user_id) == [entry]
 
@@ -243,6 +244,74 @@ def test_a_clash_only_the_database_notices_is_still_reported_as_a_taken_date(con
 
     assert clashing.rolled_back
     assert get_weight_history(conn, user_id) == [entry]
+
+
+# ---------- deleting an entry ----------
+
+def test_deleting_an_entry_that_does_not_exist_is_reported(conn, user_id):
+    kept = save_weight_entry(conn, user_id, 70.0, "2026-11-20")
+
+    with pytest.raises(WeightEntryNotFound):
+        delete_weight_entry(conn, user_id, kept["id"] + 100)
+
+    assert get_weight_history(conn, user_id) == [kept]
+
+
+def test_deleting_the_same_entry_twice_is_reported_the_second_time(conn, user_id):
+    entry = save_weight_entry(conn, user_id, 70.0, "2026-11-20")
+    delete_weight_entry(conn, user_id, entry["id"])
+
+    with pytest.raises(WeightEntryNotFound):
+        delete_weight_entry(conn, user_id, entry["id"])
+
+    assert get_weight_history(conn, user_id) == []
+
+
+def test_deleting_your_entry_leaves_another_persons_entry_for_the_same_date(conn, user_id):
+    other_id = create_user(conn, "other@example.com", "password123")["id"]
+    mine = save_weight_entry(conn, user_id, 70.0, "2026-11-20")
+    theirs = save_weight_entry(conn, other_id, 90.0, "2026-11-20")
+
+    delete_weight_entry(conn, user_id, mine["id"])
+
+    assert get_weight_history(conn, user_id) == []
+    assert get_weight_history(conn, other_id) == [theirs]
+
+
+def test_after_deleting_the_newest_entry_the_one_before_it_is_the_latest(conn, user_id):
+    older = save_weight_entry(conn, user_id, 70.0, "2026-11-20")
+    newest = save_weight_entry(conn, user_id, 69.0, "2026-11-21")
+
+    delete_weight_entry(conn, user_id, newest["id"])
+
+    assert get_latest_weight(conn, user_id) == older
+
+
+def test_after_deleting_the_only_entry_there_is_no_latest_weight(conn, user_id):
+    entry = save_weight_entry(conn, user_id, 70.0, "2026-11-20")
+
+    delete_weight_entry(conn, user_id, entry["id"])
+
+    assert get_latest_weight(conn, user_id) is None
+
+
+def test_a_deleted_date_can_be_logged_again(conn, user_id):
+    entry = save_weight_entry(conn, user_id, 70.0, "2026-11-20")
+    delete_weight_entry(conn, user_id, entry["id"])
+
+    again = save_weight_entry(conn, user_id, 69.5, "2026-11-20")
+
+    assert get_weight_history(conn, user_id) == [again]
+
+
+def test_a_deleted_entry_cannot_be_edited(conn, user_id):
+    entry = save_weight_entry(conn, user_id, 70.0, "2026-11-20")
+    delete_weight_entry(conn, user_id, entry["id"])
+
+    with pytest.raises(WeightEntryNotFound):
+        update_weight_entry(conn, user_id, entry["id"], 69.0, "2026-11-20")
+
+    assert get_weight_history(conn, user_id) == []
 
 
 # ---------- which entries are accepted ----------

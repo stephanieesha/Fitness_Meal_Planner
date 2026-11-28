@@ -192,7 +192,27 @@
     }
 
     async function deleteEntry(id) {
-      await fetch(`/api/weight/${id}`, { method: 'DELETE' });
+      const entry = history.find((e) => e.id === id);
+      const which = entry ? `the ${entry.weight_kg} kg entry from ${entry.logged_date}` : 'this entry';
+      if (!confirm(`Delete ${which}? This cannot be undone.`)) return;
+      showHistoryError('');
+
+      let res;
+      let data = {};
+      try {
+        res = await fetch(`/api/weight/${id}`, { method: 'DELETE' });
+        data = await res.json().catch(() => ({}));
+      } catch (err) {
+        showHistoryError('Could not reach the server. Try again.');
+        return;
+      }
+
+      if (!res.ok) {
+        showHistoryError(data.error || 'Could not delete this entry.');
+        // A 404 means the entry is already gone (deleted somewhere else), so the list still needs refreshing.
+        if (res.status !== 404) return;
+      }
+
       await loadHistory();
     }
 

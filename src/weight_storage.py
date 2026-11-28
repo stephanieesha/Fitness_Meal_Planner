@@ -137,10 +137,12 @@ def get_latest_weight(conn, user_id: int) -> dict:
     return dict(row) if row else None
 
 
-def delete_weight_entry(conn, user_id: int, entry_id: int) -> bool:
-    conn.execute(
+def delete_weight_entry(conn, user_id: int, entry_id: int) -> None:
+    """Remove one of this user's entries. Raises WeightEntryNotFound if they have no entry with that id."""
+    cursor = conn.execute(
         "DELETE FROM weight_log WHERE id = ? AND user_id = ?",
         (entry_id, user_id),
     )
     conn.commit()
-    return True
+    if cursor.rowcount == 0:
+        raise WeightEntryNotFound(f"No weight entry with id {entry_id} for this user")
