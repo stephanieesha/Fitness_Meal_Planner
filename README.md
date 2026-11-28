@@ -33,8 +33,31 @@ you generate is saved to your own history.
   hand) and see the day's total by meal, against an adjustable target
   range (default 1200-1500 kcal), alongside calories burned if activity
   was logged for that day.
-- **Phase 3 (not built yet):** Dashboard with weight trend chart and
-  target history view, reading from the data Phase 1 already saves.
+- **Weight history.** A Weight page where you log your weight in kg for
+  a date. The weight must be between 20 and 500 kg and is rounded to one
+  decimal place. The date can't be before 1900 or in the future (the
+  server allows one day of slack, so someone ahead of UTC can log their
+  own today). Logging a date that already has an entry replaces that
+  day's weight instead of adding a second one. The page shows your
+  current weight, a trend chart you can switch between the last week,
+  month, and year, and a history list with the newest entry first. Each
+  entry has **Edit**, to change its weight or its date (moving it onto
+  a date that already has an entry is refused rather than overwriting
+  that entry), and **Delete**, which asks you to confirm first. With
+  nothing logged yet the page says so instead of drawing an empty chart.
+  When the server refuses a save, edit, or delete, or can't be reached,
+  the page explains why in a message next to the form or list you were
+  using. Entries are private to your account: another user's entries
+  never appear in your list, and trying to edit or delete one by its id
+  gets the same "not found" as an id that doesn't exist. The meal plan
+  page shows your latest weight in a banner that links to the Weight
+  page. Entries are stored in a `weight_log` table (one row per user per
+  date), and the page uses `GET /api/weight`, `GET /api/weight/latest`,
+  `POST /api/weight`, `PUT /api/weight/<id>`, and
+  `DELETE /api/weight/<id>`.
+- **Phase 3 (partly built):** The weight trend chart exists, on the
+  Weight page (see Weight history). Not built yet: the dashboard and the
+  target history view, which would read the data Phase 1 already saves.
 - **Phase 4 (partial): Table-view plan with inline editing.** Generated
   plans now persist (previously they existed only in the response of one
   request) and display as a table - days as rows, meal types as columns
@@ -136,6 +159,9 @@ Health parsing (including a 50,000-record synthetic file confirming the
 streaming parser is actually memory-safe, not just correct on a tiny
 fixture, plus the re-upload upsert behavior) - all run without touching
 the real database or a live network call.
+
+The weight page tests run the page's own script with Node.js, so they
+are skipped on a machine that doesn't have Node installed.
 
 ## Data storage
 
