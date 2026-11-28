@@ -31,6 +31,7 @@
     table.weight-table th { text-align: left; padding: 8px 10px; background: #E4E0D3; border-bottom: 2px solid #D8D4C8; }
     table.weight-table td { padding: 8px 10px; border-bottom: 1px solid #E4E0D3; }
     .empty-state { color: #6B7A87; font-size: 13px; text-align: center; padding: 20px 0; }
+    .hidden { display: none !important; }
     .del-btn { background: transparent; color: #B3402F; border: none; cursor: pointer; font-size: 12px; padding: 2px 6px; }
         body { background: #F0DEE6; color: #3B3C45; }
     header { background: #FFFFFF; color: #303AD7; border-bottom: 1px solid #F0F1F0; }
@@ -79,12 +80,12 @@
     <div class="card">
       <div id="currentWeightBox"></div>
 
-      <div class="range-row">
+      <div class="range-row" id="rangeRow">
         <button class="range-btn" id="rangeBtn-week" onclick="setRange('week')">Week</button>
         <button class="range-btn" id="rangeBtn-month" onclick="setRange('month')">Month</button>
         <button class="range-btn" id="rangeBtn-year" onclick="setRange('year')">Year</button>
       </div>
-      <div class="chart-wrap"><canvas id="weightChart"></canvas></div>
+      <div class="chart-wrap" id="chartWrap"><canvas id="weightChart"></canvas></div>
     </div>
 
     <div class="card">
@@ -98,6 +99,8 @@
     let history = [];
     let chart = null;
     let currentRange = 'month';
+    // False until the server has answered, so an empty history is never announced before it is known.
+    let loaded = false;
 
     const MIN_WEIGHT_KG = 20;
     const MAX_WEIGHT_KG = 500;
@@ -129,6 +132,7 @@
     async function loadHistory() {
       const res = await fetch('/api/weight');
       history = await res.json();
+      loaded = true;
       renderCurrent();
       renderChart();
       renderHistoryTable();
@@ -190,7 +194,7 @@
     function renderCurrent() {
       const box = document.getElementById('currentWeightBox');
       if (history.length === 0) {
-        box.innerHTML = '<div class="empty-state">No entries yet - log your first weight above.</div>';
+        box.innerHTML = '<div class="empty-state">No weight logged yet. Enter your weight above and press Save to see your current weight and chart here.</div>';
         return;
       }
       const latest = newestFirst(history)[0];
@@ -220,10 +224,20 @@
     }
 
     function renderChart() {
+      if (!loaded) return;
+      // With nothing logged there is nothing to plot, so the empty chart and its range buttons are hidden.
+      const empty = history.length === 0;
+      document.getElementById('rangeRow').classList.toggle('hidden', empty);
+      document.getElementById('chartWrap').classList.toggle('hidden', empty);
+      if (chart) {
+        chart.destroy();
+        chart = null;
+      }
+      if (empty) return;
+
       const canvas = document.getElementById('weightChart');
       const filtered = filterByRange(oldestFirst(history), currentRange);
 
-      if (chart) chart.destroy();
       chart = new Chart(canvas, {
         type: 'line',
         data: {
@@ -250,7 +264,7 @@
     function renderHistoryTable() {
       const container = document.getElementById('historyTable');
       if (history.length === 0) {
-        container.innerHTML = '<div class="empty-state">Nothing logged yet.</div>';
+        container.innerHTML = '<div class="empty-state">Your entries will be listed here, newest first, once you save your first weight.</div>';
         return;
       }
       const rows = newestFirst(history).map((e) => `
